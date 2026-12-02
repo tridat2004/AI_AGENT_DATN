@@ -11,3 +11,10 @@ app.include_router(health_router)
 app.include_router(recommend_router)
 app.include_router(project_summary_router)
 app.include_router(project_risk_router)
+from app.api.routes.project_draft import router as project_draft_router
+app.include_router(project_draft_router)
+
+from app.api.routes.skill_import import router as skill_import_router
+app.include_router(skill_import_router)
+from app.api.routes.task_skills import router as task_skills_router
+app.include_router(task_skills_router)

@@ -1,128 +1,73 @@
-from typing import Any
+﻿"""Explainable lexical ranking. Scores are suitability signals, not probabilities.
+Weights: skills .55, workload .25, similar completed work .15, continuity .05.
+No history or skill evidence earns zero rather than an invented proficiency.
+"""
+import re
+import unicodedata
+from app.schemas.assignment import RecommendRequest, RecommendResponse, RankedCandidate
 
-from app.schemas.assignment import (
-    CandidateInput,
-    RecommendRequest,
-    RecommendResponse,
-    TaskInput,
-)
+ALIASES = {
+    'python': ['python'], 'react': ['react', 'reactjs', 'react.js'],
+    'javascript': ['javascript', 'js'], 'typescript': ['typescript', 'ts'],
+    'java': ['java'], 'sql': ['sql', 'postgresql', 'postgres', 'mysql'],
+    'node': ['node', 'nodejs', 'node.js'], 'nestjs': ['nestjs', 'nest.js'],
+    'fastapi': ['fastapi'], 'frontend': ['frontend', 'front end', 'giao dien'],
+    'backend': ['backend', 'back end', 'phia may chu'],
+    'testing': ['testing', 'kiem thu'], 'css': ['css'], 'html': ['html'],
+    'docker': ['docker'], 'figma': ['figma'], 'photoshop': ['photoshop'],
+}
 
+def normalize(text):
+    text = unicodedata.normalize('NFKD', text.lower().replace('\u0111','d'))
+    return ' '.join(re.findall(r'[a-z0-9+#]+', ''.join(c for c in text if not unicodedata.combining(c))))
 
-def extract_keywords(task: TaskInput) -> list[str]:
-    raw = (
-        f"{task.title} "
-        f"{task.description or ''} "
-        f"{task.taskType} "
-        f"{task.priority}"
-    )
+def contains(text, phrase):
+    return f' {normalize(phrase)} ' in f' {text} '
 
-    words = [
-        word.strip().lower()
-        for word in raw.replace(",", "").replace(".", "").split()
-    ]
+def canonical(name):
+    value=normalize(name)
+    return next((key for key, aliases in ALIASES.items() if value in [normalize(a) for a in aliases]), value)
 
-    return [word for word in words if len(word) >= 3]
+def task_text(task):
+    return normalize(f'{task.title} {task.description or ""}')
 
-
-def compute_skill_match(
-    task: TaskInput,
-    candidate: CandidateInput,
-) -> float:
-    keywords = extract_keywords(task)
-
-    if not candidate.skills:
-        return 0.1
-
-    matched_scores: list[float] = []
-
-    for skill in candidate.skills:
-        skill_name = skill.skillName.lower()
-
-        if any(
-            keyword in skill_name or skill_name in keyword
-            for keyword in keywords
-        ):
-            matched_scores.append(skill.levelScore / 100)
-
-    if matched_scores:
-        return sum(matched_scores) / len(matched_scores)
-
-    average_score = sum(
-        skill.levelScore for skill in candidate.skills
-    ) / len(candidate.skills)
-
-    return average_score / 100 * 0.5
-
-
-def compute_workload_score(open_tasks_count: int) -> float:
-    if open_tasks_count <= 0:
-        return 1.0
-
-    if open_tasks_count >= 10:
-        return 0.0
-
-    return 1 - open_tasks_count / 10
-
-
-def compute_continuity_score(
-    is_current_assignee: bool,
-) -> float:
-    return 1.0 if is_current_assignee else 0.0
-
-
-def build_recommendation(
-    payload: RecommendRequest,
-) -> RecommendResponse:
-    if not payload.candidates:
-        raise ValueError("No candidates provided")
-
-    ranked: list[dict[str, Any]] = []
-
+def build_recommendation(payload: RecommendRequest) -> RecommendResponse:
+    text=task_text(payload.task)
+    vocabulary={**ALIASES}
     for candidate in payload.candidates:
-        skill_match = compute_skill_match(
-            payload.task,
-            candidate,
-        )
-        workload_score = compute_workload_score(
-            candidate.openTasksCount,
-        )
-        continuity_score = compute_continuity_score(
-            candidate.isCurrentAssignee,
-        )
-
-        final_score = (
-            skill_match * 0.65
-            + workload_score * 0.30
-            + continuity_score * 0.05
-        )
-
-        ranked.append({
-            "userId": candidate.userId,
-            "fullName": candidate.fullName,
-            "finalScore": round(final_score, 4),
-            "scoreBreakdownJson": {
-                "skillMatch": round(skill_match, 4),
-                "workloadScore": round(workload_score, 4),
-                "continuityScore": round(continuity_score, 4),
-            },
-            "reasonText": (
-                f"{candidate.fullName} có mức độ phù hợp kỹ năng "
-                f"và workload tốt. "
-                f"Số task đang mở: {candidate.openTasksCount}."
-            ),
-        })
-
-    ranked.sort(
-        key=lambda candidate: candidate["finalScore"],
-        reverse=True,
-    )
-
-    best = ranked[0]
-
-    return RecommendResponse(
-        recommendedUserId=best["userId"],
-        finalScore=best["finalScore"],
-        reasonText=best["reasonText"],
-        scoreBreakdownJson=best["scoreBreakdownJson"],
-        topCandidates=ranked[:3],
-    )
+        for skill in candidate.skills:
+            vocabulary.setdefault(canonical(skill.skillName), [skill.skillName])
+    requirements={key for key, aliases in vocabulary.items() if any(contains(text,a) for a in aliases)}
+    ranked=[]
+    for candidate in payload.candidates:
+        levels={}
+        for skill in candidate.skills:
+            key=canonical(skill.skillName)
+            levels[key]=max(levels.get(key,0),skill.levelScore/100)
+        matched=requirements & levels.keys()
+        skill_score=sum(levels.get(key,0) for key in requirements)/len(requirements) if requirements else 0
+        workload=max(0, 1-candidate.openTasksCount/10)
+        continuity=float(candidate.isCurrentAssignee)
+        target=set(text.split())
+        similarities=[]
+        for task in candidate.completedTasks:
+            other=set(task_text(task).split())
+            similarities.append(len(target & other)/len(target | other) if target | other else 0)
+        experience=max(similarities,default=0)
+        missing=[]
+        if not matched: missing.append('skills')
+        if not candidate.completedTasks: missing.append('completedTaskHistory')
+        if not requirements: missing.append('taskSkillRequirements')
+        reason=(f'Matched {len(matched)} of {len(requirements)} identified skill requirements. '
+                f'{candidate.openTasksCount} open tasks across active projects. '
+                + (f'Similar completed work score: {experience:.0%} from {len(candidate.completedTasks)} recent tasks.'
+                   if candidate.completedTasks else 'No completed-task history available.'))
+        ranked.append(RankedCandidate(userId=candidate.userId,fullName=candidate.fullName,
+            finalScore=round(.55*skill_score+.25*workload+.15*experience+.05*continuity,4),
+            reasonText=reason,missingEvidence=missing,scoreBreakdownJson={
+                'skillMatch':round(skill_score,4),'workloadScore':round(workload,4),
+                'experienceScore':round(experience,4),'continuityScore':continuity}))
+    ranked.sort(key=lambda c:(-c.finalScore,c.userId))
+    best=ranked[0]
+    return RecommendResponse(recommendedUserId=best.userId,finalScore=best.finalScore,
+        reasonText=best.reasonText,scoreBreakdownJson=best.scoreBreakdownJson,topCandidates=ranked[:3])
