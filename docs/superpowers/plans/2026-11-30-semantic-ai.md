@@ -1,7 +1,7 @@
 ﻿# Embedding and project retrieval implementation plan
 
 Goal: semantic assignee matching and retrieval-augmented project drafts across the existing three repositories.
-Architecture: Nest authorizes and supplies bounded current data; FastAPI embeds content with the existing OpenAI SDK, caches only hash/vector pairs in local SQLite, computes cosine similarity and sends the top project references to generation. No separate vector database.
+Architecture: Nest authorizes and supplies bounded current data; FastAPI embeds content with the Google Gen AI SDK, caches only hash/vector pairs in local SQLite, computes cosine similarity and sends the top project references to Gemini generation. No separate vector database.
 Decisions: RAG corpus is existing project descriptions and task titles, not arbitrary uploaded documents. Only accessible, nondeleted projects are candidates. Archived accessible projects may be useful examples. Cache is not a searchable global corpus and never expands access.
 - [ ] Agent: bounded embeddings, content/model cache, validation, timeout and fallback; tests for caching/model changes/invalid vectors.
 - [ ] Recommendation: profile bio/capacity plus current-project completed history, semantic weight with explainable breakdown, explicit rules fallback; test ordering/zero evidence.

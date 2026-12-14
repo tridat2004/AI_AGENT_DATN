@@ -1,8 +1,7 @@
 from app.core.ai_cache import ai_response_cache, build_ai_cache_key
 from app.core.config import settings
-from app.core.openai_client import openai_client
-from app.core.openai_errors import OpenAIOutputError, handle_openai_errors
-from app.core.openai_usage import log_openai_usage
+from app.core.ai_provider import generate_structured_response
+from app.core.gemini_errors import handle_gemini_errors
 from app.schemas.project_summary import (
     ProjectSummaryRequest,
     ProjectSummaryResponse,
@@ -22,43 +21,29 @@ Rules:
 """.strip()
 
 
-@handle_openai_errors
+@handle_gemini_errors
 async def generate_project_summary(
     payload: ProjectSummaryRequest,
 ) -> ProjectSummaryResponse:
     cache_key = build_ai_cache_key(
         operation="project_summary",
-        model=settings.openai_model,
+        model=settings.active_model,
         prompt=PROJECT_SUMMARY_PROMPT,
         payload=payload,
         response_model=ProjectSummaryResponse,
     )
 
-    async def request_openai() -> ProjectSummaryResponse:
-        response = await openai_client.responses.parse(
-            model=settings.openai_model,
-            input=[
-                {"role": "system", "content": PROJECT_SUMMARY_PROMPT},
-                {
-                    "role": "user",
-                    "content": payload.model_dump_json(exclude_none=True),
-                },
-            ],
-            text_format=ProjectSummaryResponse,
-            max_output_tokens=settings.openai_summary_max_output_tokens,
+    async def request_gemini() -> ProjectSummaryResponse:
+        return await generate_structured_response(
+            operation="project_summary",
+            system_instruction=PROJECT_SUMMARY_PROMPT,
+            user_content=payload.model_dump_json(exclude_none=True),
+            response_model=ProjectSummaryResponse,
+            max_output_tokens=settings.gemini_summary_max_output_tokens,
         )
-        log_openai_usage("project_summary", response)
-
-        result = response.output_parsed
-        if result is None:
-            raise OpenAIOutputError(
-                "OpenAI did not return a valid project summary",
-            )
-
-        return result
 
     return await ai_response_cache.get_or_create(
         operation="project_summary",
         key=cache_key,
-        factory=request_openai,
+        factory=request_gemini,
     )

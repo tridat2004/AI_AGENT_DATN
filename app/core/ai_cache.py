@@ -128,6 +128,6 @@ def build_ai_cache_key(
 
 
 ai_response_cache = AIResponseCache(
-    ttl_seconds=settings.openai_cache_ttl_seconds,
-    max_entries=settings.openai_cache_max_entries,
+    ttl_seconds=settings.ai_cache_ttl_seconds,
+    max_entries=settings.ai_cache_max_entries,
 )

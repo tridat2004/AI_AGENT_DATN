@@ -1,8 +1,12 @@
 """Bounded, memory-only CV extraction. No OCR and no original document storage."""
 import io
+import json
+import subprocess
+import sys
 import zipfile
 from defusedxml.ElementTree import fromstring
 from pypdf import PdfReader
+
 
 def parse_document(data:bytes,filename:str)->str:
     if not data or len(data)>5*1024*1024: raise ValueError('Choose a file up to 5 MB.')
@@ -34,7 +38,24 @@ def parse_document(data:bytes,filename:str)->str:
     if len(text)>12000: raise ValueError('Use at most 12,000 characters of CV text.')
     return text
 
+
+def parse_document_isolated(data:bytes,filename:str)->str:
+    process=subprocess.run(
+        [sys.executable,'-m','app.services.cv_parser',filename],
+        input=data,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=12,check=False,
+    )
+    try: result=json.loads(process.stdout)
+    except (ValueError,UnicodeDecodeError) as error:
+        raise ValueError('Unable to read document. Paste the CV text instead.') from error
+    if not isinstance(result,dict):
+        raise ValueError('Unable to read document. Paste the CV text instead.')
+    if result.get('error'): raise ValueError(result['error'])
+    text=result.get('text')
+    if not isinstance(text,str):
+        raise ValueError('Unable to read document. Paste the CV text instead.')
+    return text
+
+
 if __name__=='__main__':
-    import json,sys
     try: print(json.dumps({'text':parse_document(sys.stdin.buffer.read(),sys.argv[1])}))
     except ValueError as error: print(json.dumps({'error':str(error)}))

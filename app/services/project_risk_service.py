@@ -1,8 +1,7 @@
 from app.core.ai_cache import ai_response_cache, build_ai_cache_key
 from app.core.config import settings
-from app.core.openai_client import openai_client
-from app.core.openai_errors import OpenAIOutputError, handle_openai_errors
-from app.core.openai_usage import log_openai_usage
+from app.core.ai_provider import generate_structured_response
+from app.core.gemini_errors import handle_gemini_errors
 from app.schemas.project_risk import (
     ProjectRiskSummaryRequest,
     ProjectRiskSummaryResponse,
@@ -38,85 +37,57 @@ Rules:
 """.strip()
 
 
-@handle_openai_errors
+@handle_gemini_errors
 async def generate_project_risk_summary(
     payload: ProjectRiskSummaryRequest,
 ) -> ProjectRiskSummaryResponse:
     cache_key = build_ai_cache_key(
         operation="project_risk_summary",
-        model=settings.openai_model,
+        model=settings.active_model,
         prompt=PROJECT_RISK_PROMPT,
         payload=payload,
         response_model=ProjectRiskSummaryResponse,
     )
 
-    async def request_openai() -> ProjectRiskSummaryResponse:
-        response = await openai_client.responses.parse(
-            model=settings.openai_model,
-            input=[
-                {"role": "system", "content": PROJECT_RISK_PROMPT},
-                {
-                    "role": "user",
-                    "content": payload.model_dump_json(exclude_none=True),
-                },
-            ],
-            text_format=ProjectRiskSummaryResponse,
-            max_output_tokens=settings.openai_project_risk_max_output_tokens,
+    async def request_gemini() -> ProjectRiskSummaryResponse:
+        return await generate_structured_response(
+            operation="project_risk_summary",
+            system_instruction=PROJECT_RISK_PROMPT,
+            user_content=payload.model_dump_json(exclude_none=True),
+            response_model=ProjectRiskSummaryResponse,
+            max_output_tokens=settings.gemini_project_risk_max_output_tokens,
         )
-        log_openai_usage("project_risk_summary", response)
-
-        result = response.output_parsed
-        if result is None:
-            raise OpenAIOutputError(
-                "OpenAI did not return a valid project risk summary",
-            )
-
-        return result
 
     return await ai_response_cache.get_or_create(
         operation="project_risk_summary",
         key=cache_key,
-        factory=request_openai,
+        factory=request_gemini,
     )
 
 
-@handle_openai_errors
+@handle_gemini_errors
 async def analyze_task_risk(
     payload: TaskRiskRequest,
 ) -> TaskRiskResponse:
     cache_key = build_ai_cache_key(
         operation="task_risk",
-        model=settings.openai_model,
+        model=settings.active_model,
         prompt=TASK_RISK_PROMPT,
         payload=payload,
         response_model=TaskRiskResponse,
     )
 
-    async def request_openai() -> TaskRiskResponse:
-        response = await openai_client.responses.parse(
-            model=settings.openai_model,
-            input=[
-                {"role": "system", "content": TASK_RISK_PROMPT},
-                {
-                    "role": "user",
-                    "content": payload.model_dump_json(exclude_none=True),
-                },
-            ],
-            text_format=TaskRiskResponse,
-            max_output_tokens=settings.openai_task_risk_max_output_tokens,
+    async def request_gemini() -> TaskRiskResponse:
+        return await generate_structured_response(
+            operation="task_risk",
+            system_instruction=TASK_RISK_PROMPT,
+            user_content=payload.model_dump_json(exclude_none=True),
+            response_model=TaskRiskResponse,
+            max_output_tokens=settings.gemini_task_risk_max_output_tokens,
         )
-        log_openai_usage("task_risk", response)
-
-        result = response.output_parsed
-        if result is None:
-            raise OpenAIOutputError(
-                "OpenAI did not return a valid task risk analysis",
-            )
-
-        return result
 
     return await ai_response_cache.get_or_create(
         operation="task_risk",
         key=cache_key,
-        factory=request_openai,
+        factory=request_gemini,
     )

@@ -18,3 +18,5 @@ from app.api.routes.skill_import import router as skill_import_router
 app.include_router(skill_import_router)
 from app.api.routes.task_skills import router as task_skills_router
 app.include_router(task_skills_router)
+from app.api.routes.sprint_plan import router as sprint_plan_router
+app.include_router(sprint_plan_router)

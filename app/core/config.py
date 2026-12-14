@@ -1,4 +1,6 @@
-from pydantic import SecretStr
+from typing import Literal
+
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -6,19 +8,38 @@ class Settings(BaseSettings):
     app_name: str = "ai-assignment-agent"
     app_env: str = "development"
     port: int = 8001
-    openai_api_key: SecretStr
-    openai_model: str = "gpt-5.4-mini"
-    openai_summary_max_output_tokens: int = 700
-    openai_project_risk_max_output_tokens: int = 700
-    openai_task_risk_max_output_tokens: int = 400
-    openai_cache_ttl_seconds: float = 300.0
-    openai_cache_max_entries: int = 200
+    # Which model backend serves every AI feature: hosted Gemini, or a local model through Ollama.
+    llm_provider: Literal["gemini", "ollama"] = "gemini"
+    gemini_api_key: SecretStr | None = None
+    gemini_model: str = "gemini-3.8-flash"
+    gemini_summary_max_output_tokens: int = 700
+    gemini_project_risk_max_output_tokens: int = 700
+    gemini_task_risk_max_output_tokens: int = 400
+    ai_cache_ttl_seconds: float = 300.0
+    ai_cache_max_entries: int = 200
     default_skill_weight: float = 0.5
     default_availability_weight: float = 0.3
     default_velocity_weight: float = 0.2
-    openai_timeout_seconds: float = 30.0
-    openai_max_retries: int = 1
+    gemini_timeout_seconds: float = 30.0
+    agent_max_steps: int = 12
+    agent_max_output_tokens: int = 2048
+    agent_rate_limit_retries: int = 2
+    agent_rate_limit_backoff_seconds: float = 10.0
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "qwen2.5:7b-instruct"
+    ollama_timeout_seconds: float = 180.0
+    ollama_num_ctx: int = 16384
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    @model_validator(mode="after")
+    def provider_credentials(self):
+        if self.llm_provider == "gemini" and not (self.gemini_api_key and self.gemini_api_key.get_secret_value()):
+            raise ValueError("GEMINI_API_KEY is required when LLM_PROVIDER=gemini")
+        return self
+
+    @property
+    def active_model(self) -> str:
+        return self.ollama_model if self.llm_provider == "ollama" else self.gemini_model
 
 
 settings = Settings()
