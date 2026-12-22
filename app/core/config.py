@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     gemini_timeout_seconds: float = 30.0
     agent_max_steps: int = 12
     agent_max_output_tokens: int = 2048
+    # One-shot calls (skill import, summaries...): retries on 429/500/503, backoff doubles each time.
+    llm_retries: int = 2
+    llm_retry_backoff_seconds: float = 1.5
     agent_rate_limit_retries: int = 2
     agent_rate_limit_backoff_seconds: float = 10.0
     ollama_base_url: str = "http://localhost:11434"

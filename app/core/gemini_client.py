@@ -2,12 +2,13 @@ import asyncio
 from typing import TypeVar
 
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 from pydantic import BaseModel
 
 from app.core.config import settings
 from app.core.gemini_errors import GeminiOutputError
 from app.core.gemini_usage import log_gemini_usage
+from app.core.llm import RETRYABLE_STATUS
 
 
 ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
@@ -20,6 +21,27 @@ gemini_client = (
 )
 
 
+async def _generate_with_retry(contents: str, config: types.GenerateContentConfig):
+    """A user is waiting on one-shot calls, so rides out brief overloads (429/500/503) and one slow reply."""
+    retries = settings.llm_retries
+    timeouts_left = 1
+    for attempt in range(retries + 1):
+        try:
+            return await asyncio.wait_for(
+                gemini_client.aio.models.generate_content(model=settings.gemini_model, contents=contents, config=config),
+                timeout=settings.gemini_timeout_seconds,
+            )
+        except asyncio.TimeoutError:
+            if timeouts_left == 0 or attempt == retries:
+                raise
+            timeouts_left -= 1
+        except errors.APIError as error:
+            if getattr(error, "code", None) not in RETRYABLE_STATUS or attempt == retries:
+                raise
+            await asyncio.sleep(settings.llm_retry_backoff_seconds * (2 ** attempt))
+    raise AssertionError("unreachable")
+
+
 async def generate_structured_response(
     *,
     operation: str,
@@ -30,19 +52,12 @@ async def generate_structured_response(
 ) -> ResponseModel:
     if gemini_client is None:
         raise GeminiOutputError("Gemini is not configured")
-    response = await asyncio.wait_for(
-        gemini_client.aio.models.generate_content(
-            model=settings.gemini_model,
-            contents=user_content,
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                response_mime_type="application/json",
-                response_schema=response_model,
-                max_output_tokens=max_output_tokens,
-            ),
-        ),
-        timeout=settings.gemini_timeout_seconds,
-    )
+    response = await _generate_with_retry(user_content, types.GenerateContentConfig(
+        system_instruction=system_instruction,
+        response_mime_type="application/json",
+        response_schema=response_model,
+        max_output_tokens=max_output_tokens,
+    ))
     log_gemini_usage(operation, response)
 
     parsed = response.parsed

@@ -61,3 +61,38 @@ class GeminiClientTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HTTPException) as raised:
             await handle_gemini_errors(raise_api_error)()
         self.assertEqual(raised.exception.status_code, 429)
+
+
+class GeminiRetryTests(unittest.IsolatedAsyncioTestCase):
+    """One-shot calls retry brief overloads so a user waiting on the UI does not see them."""
+
+    def _call(self, generate):
+        return generate_structured_response(
+            operation="test", system_instruction="s", user_content="u",
+            response_model=ExampleResponse, max_output_tokens=40,
+        )
+
+    async def test_retries_overload_then_succeeds(self):
+        ok = SimpleNamespace(parsed=ExampleResponse(answer="ok"), usage_metadata=None)
+        generate = AsyncMock(side_effect=[APIError(503, {"error": {"message": "high demand"}}), APIError(429, {"error": {"message": "rate"}}), ok])
+        with patch.object(gemini_client.aio.models, "generate_content", generate), \
+             patch("app.core.gemini_client.settings.llm_retry_backoff_seconds", 0):
+            result = await self._call(generate)
+        self.assertEqual(result.answer, "ok")
+        self.assertEqual(generate.await_count, 3)
+
+    async def test_gives_up_after_the_retry_budget(self):
+        generate = AsyncMock(side_effect=APIError(503, {"error": {"message": "high demand"}}))
+        with patch.object(gemini_client.aio.models, "generate_content", generate), \
+             patch("app.core.gemini_client.settings.llm_retry_backoff_seconds", 0):
+            with self.assertRaises(APIError):
+                await self._call(generate)
+        self.assertEqual(generate.await_count, 3)
+
+    async def test_client_errors_are_not_retried(self):
+        generate = AsyncMock(side_effect=APIError(400, {"error": {"message": "bad request"}}))
+        with patch.object(gemini_client.aio.models, "generate_content", generate), \
+             patch("app.core.gemini_client.settings.llm_retry_backoff_seconds", 0):
+            with self.assertRaises(APIError):
+                await self._call(generate)
+        self.assertEqual(generate.await_count, 1)
