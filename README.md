@@ -2,7 +2,7 @@
 
 Dịch vụ AI cho hệ thống quản lý dự án, gồm:
 
-- Đề xuất thành viên phù hợp cho task bằng thuật toán chấm điểm local.
+- Chọn và xếp hạng người làm cho một task bằng Gemini.
 - Tóm tắt tình trạng dự án bằng Gemini.
 - Phân tích rủi ro toàn dự án và từng task bằng Gemini.
 - Cache kết quả AI để tránh gọi lại khi dữ liệu không đổi.
@@ -27,12 +27,13 @@ Swagger UI: `http://127.0.0.1:8001/docs`
 ## API
 
 - `GET /health`
+- `POST /api/v1/recommend-assignee`
 - `POST /api/v1/recommend`
 - `POST /api/v1/project-summary`
 - `POST /api/v1/project-risk-summary`
 - `POST /api/v1/task-risk`
 
-`/recommend` chạy local và không dùng Gemini. Các chức năng tóm tắt, phân tích rủi ro, tạo bản nháp và trích xuất kỹ năng gọi Gemini khi cần.
+`/recommend-assignee` dùng Gemini để xếp hạng ứng viên. `/recommend` là bản chấm điểm bằng công thức, chạy local và không dùng Gemini. Các chức năng tóm tắt, phân tích rủi ro, tạo bản nháp và trích xuất kỹ năng gọi Gemini khi cần.
 
 ## Cache và giới hạn token
 
@@ -62,3 +63,24 @@ Các test đều dùng mock/local, không gọi Gemini và không tốn token:
 ```powershell
 python -m unittest discover -s tests -v
 ```
+
+## Đánh giá các cách phân công
+
+So sánh agent, thuật toán và phân công thủ công trên 12 kịch bản giả lập cố định:
+
+```powershell
+python -m evaluation.run agent    # gọi mô hình thật, khoảng 20 phút với gói Gemini miễn phí; chạy lại sẽ làm tiếp phần còn thiếu
+python -m evaluation.run manual   # tạo phiếu trong evaluation/manual/ để người thật điền
+python -m evaluation.run report   # chấm điểm, ghi evaluation/results/report.md, không gọi mô hình
+```
+
+Muốn đo lại từ đầu thì xoá `evaluation/results/agent-runs.jsonl`.
+
+Đo riêng gợi ý người làm cho một task (AI so với công thức, 24 task):
+
+```powershell
+python -m evaluation.single run      # gọi mô hình thật, khoảng 6 phút với gói Gemini miễn phí; chạy lại sẽ làm tiếp phần còn thiếu
+python -m evaluation.single report   # ghi evaluation/results/single-report.md, không gọi mô hình
+```
+
+Muốn đo lại từ đầu thì xoá `evaluation/results/single-runs.jsonl`.
