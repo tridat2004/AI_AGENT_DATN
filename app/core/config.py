@@ -8,6 +8,8 @@ class Settings(BaseSettings):
     app_name: str = "ai-assignment-agent"
     app_env: str = "development"
     port: int = 8001
+    # Shared with the core API, which sends it as X-API-Key. Empty: every caller is accepted (local use).
+    ai_service_api_key: SecretStr | None = None
     # Which model backend serves every AI feature: hosted Gemini, or a local model through Ollama.
     llm_provider: Literal["gemini", "ollama"] = "gemini"
     gemini_api_key: SecretStr | None = None
@@ -43,7 +45,13 @@ class Settings(BaseSettings):
     def provider_credentials(self):
         if self.llm_provider == "gemini" and not (self.gemini_api_key and self.gemini_api_key.get_secret_value()):
             raise ValueError("GEMINI_API_KEY is required when LLM_PROVIDER=gemini")
+        if self.app_env == "production" and not self.service_key:
+            raise ValueError("AI_SERVICE_API_KEY is required when APP_ENV=production")
         return self
+
+    @property
+    def service_key(self) -> str:
+        return self.ai_service_api_key.get_secret_value() if self.ai_service_api_key else ""
 
     @property
     def gemini_models(self) -> list[str]:
