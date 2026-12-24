@@ -25,20 +25,23 @@ async def _generate_with_retry(contents: str, config: types.GenerateContentConfi
     """A user is waiting on one-shot calls, so rides out brief overloads (429/500/503) and one slow reply."""
     retries = settings.llm_retries
     timeouts_left = 1
+    clock = asyncio.get_running_loop().time
+    deadline = clock() + settings.llm_total_timeout_seconds
     for attempt in range(retries + 1):
         try:
             return await asyncio.wait_for(
                 gemini_client.aio.models.generate_content(model=settings.gemini_model, contents=contents, config=config),
-                timeout=settings.gemini_timeout_seconds,
+                timeout=min(settings.gemini_timeout_seconds, deadline - clock()),
             )
         except asyncio.TimeoutError:
-            if timeouts_left == 0 or attempt == retries:
+            if timeouts_left == 0 or attempt == retries or clock() >= deadline:
                 raise
             timeouts_left -= 1
         except errors.APIError as error:
-            if getattr(error, "code", None) not in RETRYABLE_STATUS or attempt == retries:
+            delay = settings.llm_retry_backoff_seconds * (2 ** attempt)
+            if getattr(error, "code", None) not in RETRYABLE_STATUS or attempt == retries or clock() + delay >= deadline:
                 raise
-            await asyncio.sleep(settings.llm_retry_backoff_seconds * (2 ** attempt))
+            await asyncio.sleep(delay)
     raise AssertionError("unreachable")
 
 

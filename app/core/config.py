@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     # One-shot calls (skill import, summaries...): retries on 429/500/503, backoff doubles each time.
     llm_retries: int = 2
     llm_retry_backoff_seconds: float = 1.5
+    # Cap for one call including its retries. Keep it below the 75s NestJS waits.
+    llm_total_timeout_seconds: float = 60.0
     agent_rate_limit_retries: int = 2
     agent_rate_limit_backoff_seconds: float = 10.0
     ollama_base_url: str = "http://localhost:11434"

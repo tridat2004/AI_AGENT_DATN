@@ -1,3 +1,5 @@
+import asyncio
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -93,6 +95,30 @@ class GeminiRetryTests(unittest.IsolatedAsyncioTestCase):
         generate = AsyncMock(side_effect=APIError(400, {"error": {"message": "bad request"}}))
         with patch.object(gemini_client.aio.models, "generate_content", generate), \
              patch("app.core.gemini_client.settings.llm_retry_backoff_seconds", 0):
+            with self.assertRaises(APIError):
+                await self._call(generate)
+        self.assertEqual(generate.await_count, 1)
+
+    async def test_total_time_is_capped_across_retries(self):
+        async def slow_overload(**_):
+            await asyncio.sleep(0.15)
+            raise APIError(503, {"error": {"message": "high demand"}})
+
+        generate = AsyncMock(side_effect=slow_overload)
+        started = time.monotonic()
+        with patch.object(gemini_client.aio.models, "generate_content", generate), \
+             patch("app.core.gemini_client.settings.llm_retries", 20), \
+             patch("app.core.gemini_client.settings.llm_retry_backoff_seconds", 0), \
+             patch("app.core.gemini_client.settings.llm_total_timeout_seconds", 0.4):
+            with self.assertRaises((APIError, asyncio.TimeoutError)):
+                await self._call(generate)
+        self.assertLess(time.monotonic() - started, 1.0)
+
+    async def test_does_not_sleep_past_the_total_budget(self):
+        generate = AsyncMock(side_effect=APIError(503, {"error": {"message": "high demand"}}))
+        with patch.object(gemini_client.aio.models, "generate_content", generate), \
+             patch("app.core.gemini_client.settings.llm_retry_backoff_seconds", 5), \
+             patch("app.core.gemini_client.settings.llm_total_timeout_seconds", 1):
             with self.assertRaises(APIError):
                 await self._call(generate)
         self.assertEqual(generate.await_count, 1)
