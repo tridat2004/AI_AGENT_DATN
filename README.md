@@ -45,7 +45,8 @@ Swagger UI: `http://127.0.0.1:8001/docs`
 Có thể thay đổi các giá trị trong `.env`:
 
 ```dotenv
-GEMINI_MODEL=gemini-3.8-flash
+GEMINI_MODEL=gemini-3.1-flash-lite
+GEMINI_FALLBACK_MODELS=gemini-3.5-flash-lite
 GEMINI_TIMEOUT_SECONDS=30
 GEMINI_SUMMARY_MAX_OUTPUT_TOKENS=700
 GEMINI_PROJECT_RISK_MAX_OUTPUT_TOKENS=700

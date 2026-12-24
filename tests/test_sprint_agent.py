@@ -179,10 +179,34 @@ class GeminiAdapterTests(unittest.IsolatedAsyncioTestCase):
             return SimpleNamespace(candidates=[SimpleNamespace(content=content)], usage_metadata=None)
 
         client = SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate_content)))
-        with patch("app.core.llm.asyncio.sleep") as sleep:
+        with patch("app.core.gemini_retry.asyncio.sleep") as sleep:
             turn = await GeminiChatModel(client=client, model="m").next_turn(system="s", messages=[], tools=TOOLS)
         self.assertEqual((turn.text, calls["n"]), ("done", 2))
         sleep.assert_awaited_once()
+
+    async def test_stays_on_the_backup_model_after_a_switch_and_reports_both(self):
+        from unittest.mock import patch
+        from google.genai import errors, types
+        content = types.Content(role="model", parts=[types.Part(text="done")])
+        used = []
+
+        async def generate_content(**kwargs):
+            used.append(kwargs["model"])
+            if len(used) == 2:
+                raise errors.APIError(503, {"error": {"message": "overloaded"}})
+            return SimpleNamespace(candidates=[SimpleNamespace(content=content)], usage_metadata=None)
+
+        client = SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate_content)))
+        with patch("app.core.llm.settings.gemini_model", "main"), \
+             patch("app.core.llm.settings.gemini_fallback_models", "backup"), \
+             patch("app.core.gemini_retry.asyncio.sleep") as sleep:
+            model = GeminiChatModel(client=client)
+            self.assertEqual(model.name, "main")
+            for _ in range(3):
+                await model.next_turn(system="s", messages=[], tools=TOOLS)
+        self.assertEqual(used, ["main", "main", "backup", "backup"])
+        self.assertEqual(model.name, "main + backup")
+        sleep.assert_not_awaited()
 
 
 if __name__ == "__main__":

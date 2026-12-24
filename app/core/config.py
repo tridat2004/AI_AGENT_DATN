@@ -12,6 +12,9 @@ class Settings(BaseSettings):
     llm_provider: Literal["gemini", "ollama"] = "gemini"
     gemini_api_key: SecretStr | None = None
     gemini_model: str = "gemini-3.8-flash"
+    # Comma-separated models to switch to when the main one is rate limited, overloaded or slow.
+    # Each Gemini model has its own quota.
+    gemini_fallback_models: str = ""
     gemini_summary_max_output_tokens: int = 700
     gemini_project_risk_max_output_tokens: int = 700
     gemini_task_risk_max_output_tokens: int = 400
@@ -41,6 +44,12 @@ class Settings(BaseSettings):
         if self.llm_provider == "gemini" and not (self.gemini_api_key and self.gemini_api_key.get_secret_value()):
             raise ValueError("GEMINI_API_KEY is required when LLM_PROVIDER=gemini")
         return self
+
+    @property
+    def gemini_models(self) -> list[str]:
+        """The main model first, then the fallbacks in order, without blanks or duplicates."""
+        names = [self.gemini_model, *self.gemini_fallback_models.split(",")]
+        return list(dict.fromkeys(name.strip() for name in names if name.strip()))
 
     @property
     def active_model(self) -> str:

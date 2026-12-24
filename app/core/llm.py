@@ -4,7 +4,6 @@ The agent loop only talks to `ChatModel`; each provider adapter translates these
 types to its own wire format. Provider-specific data that must be echoed back
 (for example Gemini thought signatures) travels in `ModelTurn.raw`.
 """
-import asyncio
 import itertools
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
@@ -55,10 +54,6 @@ class ChatModel(Protocol):
     async def next_turn(self, *, system: str, messages: list[Message], tools: list[ToolSpec]) -> ModelTurn: ...
 
 
-# 429 rate limited, 500/503 transient server errors (e.g. "model is overloaded").
-RETRYABLE_STATUS = {429, 500, 503}
-
-
 class GeminiChatModel:
     """Gemini adapter using manual function calling (the agent loop executes tools itself)."""
 
@@ -67,9 +62,15 @@ class GeminiChatModel:
             from app.core.gemini_client import gemini_client
             client = gemini_client
         self.client = client
-        self.name = model or settings.gemini_model
+        self.models = [model] if model else settings.gemini_models
+        self.used: list[str] = []
         self.operation = operation
         self._ids = itertools.count(1)
+
+    @property
+    def name(self) -> str:
+        """The model(s) that actually answered, e.g. "main + backup" after a switch."""
+        return " + ".join(self.used or self.models[:1])
 
     def _contents(self, messages: list[Message]) -> list[Any]:
         from google.genai import types
@@ -88,20 +89,19 @@ class GeminiChatModel:
         return contents
 
     async def _generate(self, contents: list[Any], config: Any) -> Any:
-        """One model call. An agent run makes many calls, so rate limits and transient overloads are retried with backoff."""
-        from google.genai import errors
+        """One model call. After a switch the rest of the run stays on the model that answered."""
+        from app.core.gemini_retry import generate_with_fallback
 
-        for attempt in range(settings.agent_rate_limit_retries + 1):
-            try:
-                return await asyncio.wait_for(
-                    self.client.aio.models.generate_content(model=self.name, contents=contents, config=config),
-                    timeout=settings.gemini_timeout_seconds,
-                )
-            except errors.APIError as error:
-                if getattr(error, "code", None) not in RETRYABLE_STATUS or attempt == settings.agent_rate_limit_retries:
-                    raise
-                await asyncio.sleep(settings.agent_rate_limit_backoff_seconds * (2 ** attempt))
-        raise AssertionError("unreachable")
+        response, model = await generate_with_fallback(
+            self.client, self.models, contents=contents, config=config,
+            call_timeout=settings.gemini_timeout_seconds,
+            retries=settings.agent_rate_limit_retries,
+            backoff=settings.agent_rate_limit_backoff_seconds,
+        )
+        self.models = [model, *(m for m in self.models if m != model)]
+        if model not in self.used:
+            self.used.append(model)
+        return response
 
     async def next_turn(self, *, system: str, messages: list[Message], tools: list[ToolSpec]) -> ModelTurn:
         from google.genai import types
