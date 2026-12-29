@@ -7,6 +7,8 @@ Dịch vụ AI cho hệ thống quản lý dự án, gồm:
 - Phân tích rủi ro toàn dự án và từng task bằng Gemini.
 - Cache kết quả AI để tránh gọi lại khi dữ liệu không đổi.
 
+**Dùng thử:** https://app.nguyentridat.id.vn. Tài khoản và các bước nằm trong [README của backend](https://github.com/tridat2004/DoAnOutEPU_BE#dùng-thử-trên-web).
+
 ## Cài đặt
 
 ```powershell
